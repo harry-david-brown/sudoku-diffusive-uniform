@@ -20,6 +20,7 @@ ap.add_argument('--commit', type=int, default=0, help='looped: commit this many 
 ap.add_argument('--batch', type=int, default=250); ap.add_argument('--bands', default='ABCDEFGH')
 ap.add_argument('--sampler', default=None, help='looped GIDD: loop | confidence | ancestral | ancestral+correct')
 ap.add_argument('--stop', default=None, choices=['rules', 'stable'], help='looped GIDD, loop sampler: freeze an answer once it breaks no rule, or once it stops changing')
+ap.add_argument('--by-source', action='store_true', help='split each band by the collection its puzzles came from (sources with at least 100 puzzles in the band)')
 a = ap.parse_args()
 
 device = torch.device('mps' if torch.backends.mps.is_available() else 'cuda' if torch.cuda.is_available() else 'cpu')
@@ -27,10 +28,7 @@ solve, info = load_solver(a.ckpt, device, k=a.k, iters=a.iters, commit=a.commit,
 print(info)
 df = read_hard(HARD_TEST_PATH)
 df['givens'] = df['question'].str.count(r'[1-9]')
-for name, mask in difficulty_bands(df):
-    if name[0] not in a.bands:
-        continue
-    d = df[mask].sample(n=min(a.n, int(mask.sum())), random_state=0)
+def report(name, d):
     P, S = to_tensor(d.question.tolist()), to_tensor(d.answer.tolist())
     solved = cells = unk = viol = 0; t0 = time.time()
     for i in range(0, len(P), a.batch):
@@ -39,3 +37,15 @@ for name, mask in difficulty_bands(df):
         solved += r[0]; cells += r[1]; unk += r[2]; viol += r[3]
     print(f"{name:26s} n={len(d):3d} givens {d.givens.mean():4.1f}  solved {solved / len(d) * 100:5.1f}%  "
           f"cells {cells / unk * 100:5.1f}%  viol {viol / len(d):5.2f}  ({time.time() - t0:.0f}s)", flush=True)
+
+
+for name, mask in difficulty_bands(df):
+    if name[0] not in a.bands:
+        continue
+    if not a.by_source:
+        report(name, df[mask].sample(n=min(a.n, int(mask.sum())), random_state=0))
+        continue
+    for src, g in df[mask].groupby('source'):
+        if len(g) >= 100:
+            d = g.sample(n=min(a.n, len(g)), random_state=0)
+            report(f"{name[0]} {src.replace('puzzles', 'p')[:18]} r~{d.rating.median():.0f}", d)
