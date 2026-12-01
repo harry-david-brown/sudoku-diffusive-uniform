@@ -115,12 +115,29 @@ def looped_loss(all_logits, puzzles, solutions):
 
 
 @torch.no_grad()
-def solve_looped(model, puzzles, iters=128):
-    """Run `iters` iterations and read off the answer. Given cells are kept as given."""
+def solve_looped(model, puzzles, iters=128, stop=None, patience=8):
+    """Run `iters` iterations and read off the answer. Given cells are kept as given.
+    stop='stable': freeze a puzzle's answer once it has not changed for `patience` iterations in a row
+    (uses no Sudoku rules). stop=None: the answer is whatever the last iteration says."""
     h, preds = model.start(puzzles)
+    if stop is None:
+        for _ in range(iters):
+            h, logits, preds = model.step(h, preds)
+        return torch.where(puzzles != 0, puzzles, logits.argmax(-1) + 1)
+    out = torch.zeros_like(puzzles); frozen = torch.zeros(len(puzzles), dtype=torch.bool, device=puzzles.device)
+    prev = None; same = torch.zeros(len(puzzles), dtype=torch.long, device=puzzles.device)
     for _ in range(iters):
         h, logits, preds = model.step(h, preds)
-    return torch.where(puzzles != 0, puzzles, logits.argmax(-1) + 1)
+        ans = torch.where(puzzles != 0, puzzles, logits.float().argmax(-1) + 1)
+        if prev is not None:
+            same = torch.where((ans == prev).all(1), same + 1, torch.zeros_like(same))
+        prev = ans
+        newly = (same >= patience) & ~frozen
+        out[newly] = ans[newly]; frozen |= newly
+        if bool(frozen.all()):
+            break
+    out[~frozen] = ans[~frozen]
+    return out
 
 
 def backward_low_memory(model, puzzles, solutions, iters=16, state=None, generator=None, amp=None, scale=1.0):
