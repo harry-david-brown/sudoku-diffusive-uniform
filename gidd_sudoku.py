@@ -4,6 +4,10 @@
   python gidd_sudoku.py train --pu 0.0 --out checkpoints/gidd_pu0_easy.pth
   python gidd_sudoku.py train --pu 0.0 --data hard --init checkpoints/gidd_pu0_easy.pth --lr 1e-4 --out checkpoints/gidd_pu0_easyhard.pth
   python gidd_sudoku.py eval  --ckpt checkpoints/gidd_pu0_easy.pth --sampler confidence --k 5
+  python gidd_sudoku.py train --pu 0.0 --data hard --min-rating -1 --curriculum reverse --out checkpoints/gidd_pu0_reverse.pth
+
+--curriculum reverse is Sotaku's schedule (hardest puzzles first, easier ones added in phases; looped_sudoku.PHASES).
+It needs --data hard --min-rating -1 and draws each batch at random from the current phase's pool.
 
 --pu is the share of random digits in the noise at t = 1/2; 0 is masked diffusion.
 For results by difficulty band use eval_by_difficulty.py.
@@ -11,7 +15,7 @@ For results by difficulty band use eval_by_difficulty.py.
 import argparse, os, time
 import torch
 import torch.nn.functional as F
-from sudoku.data import load_data, load_easy, load_hard, HARD_TEST_PATH
+from sudoku.data import load_data, load_easy, load_hard, HARD_TRAIN_PATH, HARD_TEST_PATH
 from sudoku.metrics import violations
 from sudoku.gidd import (HybridSchedule, SudokuGIDD, gidd_loss, sample_t, make_noisy, sample_confidence,
                          sample_ancestral, self_correct, N_STATES, N_DIGITS)
@@ -48,10 +52,30 @@ def cmd_train(a):
     device = get_device(); print(f"Using device: {device}")
     sched = HybridSchedule(a.pu)
     os.makedirs(os.path.dirname(a.out) or '.', exist_ok=True)
-    puzzles, solutions = load_data(a.data, a.n, min_rating=a.min_rating)
-    print(f"Training puzzles: {len(puzzles):,} ({a.data}{'' if a.data == 'easy' else f', rating > {a.min_rating}'})   p_u = {a.pu}   weighting = {a.weighting}")
+    if a.curriculum == 'reverse':
+        if a.data != 'hard' or a.min_rating >= 0:
+            raise SystemExit("--curriculum reverse needs --data hard --min-rating -1 (the pool must hold every rating)")
+        puzzles, solutions, ratings = load_hard(HARD_TRAIN_PATH, n=a.n, min_rating=a.min_rating, with_rating=True)
+    else:
+        puzzles, solutions = load_data(a.data, a.n, min_rating=a.min_rating)
+    print(f"Training puzzles: {len(puzzles):,} ({a.data}{'' if a.data == 'easy' else f', rating > {a.min_rating}'})   p_u = {a.pu}   "
+          f"weighting = {a.weighting}   curriculum = {a.curriculum}")
     loader = torch.utils.data.DataLoader(torch.utils.data.TensorDataset(puzzles, solutions),
                                          batch_size=a.batch, shuffle=True, drop_last=True)
+    per_epoch = len(loader)
+    if a.curriculum == 'reverse':                  # same number of steps as the epoch loop, batches drawn from the phase pool
+        from looped_sudoku import phase_pools
+        pools = phase_pools(ratings, per_epoch * a.epochs, 'reverse'); gen = torch.Generator().manual_seed(a.seed); phase = [-1]
+
+    def batches(epoch):
+        if a.curriculum != 'reverse':
+            yield from loader; return
+        for i in range(per_epoch):
+            step = epoch * per_epoch + i
+            while phase[0] < 0 or step >= pools[phase[0]][0]:
+                phase[0] += 1; print(f"— step {step}: pool is now {pools[phase[0]][2]}", flush=True)
+            idx = pools[phase[0]][1][torch.randint(0, len(pools[phase[0]][1]), (a.batch,), generator=gen)]
+            yield puzzles[idx], solutions[idx]
     model = SudokuGIDD().to(device)
     if a.init:
         model.load_state_dict(torch.load(a.init, map_location=device)['model'])
@@ -60,7 +84,7 @@ def cmd_train(a):
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=a.wd)
     for epoch in range(a.epochs):
         model.train(); tot = dict(loss=0.0, elbo=0.0, kl=0.0, isd=0.0); start = time.time()
-        for bp, bs in loader:
+        for bp, bs in batches(epoch):
             bp, bs = bp.to(device), bs.to(device)
             t = sample_t(bp.shape[0], device)
             z_tok, z_state, x_state, unknown = make_noisy(bp, bs, t, sched)
@@ -69,10 +93,10 @@ def cmd_train(a):
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
             tot['loss'] += loss.item(); tot['elbo'] += elbo.item(); tot['kl'] += kl.item(); tot['isd'] += isd.item()
-        n = len(loader)
+        n = per_epoch
         print(f"Epoch {epoch + 1}/{a.epochs} — Loss: {tot['loss'] / n:.4f} — KL: {tot['kl'] / n:.4f} — "
               f"IS: {tot['isd'] / n:.4f} — ELBO: {tot['elbo'] / n:.3f} — {time.time() - start:.0f}s", flush=True)
-        torch.save({'model': model.state_dict(), 'pu': a.pu, 'epoch': epoch + 1, 'data': a.data}, a.out)
+        torch.save({'model': model.state_dict(), 'pu': a.pu, 'epoch': epoch + 1, 'data': a.data, 'curriculum': a.curriculum}, a.out)
     print(f"Saved {a.out}")
 
 
@@ -158,7 +182,9 @@ if __name__ == '__main__':
     tr.add_argument('--n', type=int, default=500000); tr.add_argument('--epochs', type=int, default=20)
     tr.add_argument('--batch', type=int, default=64); tr.add_argument('--lr', type=float, default=1e-3)
     tr.add_argument('--wd', type=float, default=0.02); tr.add_argument('--weighting', default='dynamic', choices=['dynamic', 'clip', 'elbo'])
-    tr.add_argument('--min-rating', type=float, default=50, help='hard data only: keep puzzles rated above this; -1 keeps all'); tr.add_argument('--init', default=None); tr.add_argument('--out', required=True); tr.set_defaults(fn=cmd_train)
+    tr.add_argument('--min-rating', type=float, default=50, help='hard data only: keep puzzles rated above this; -1 keeps all'); tr.add_argument('--init', default=None)
+    tr.add_argument('--curriculum', default='none', choices=['none', 'reverse']); tr.add_argument('--seed', type=int, default=0)
+    tr.add_argument('--out', required=True); tr.set_defaults(fn=cmd_train)
     ev = sub.add_parser('eval')
     ev.add_argument('--ckpt', required=True); ev.add_argument('--data', default='easy', choices=['easy', 'hard'])
     ev.add_argument('--n', type=int, default=1000); ev.add_argument('--skip', type=int, default=900000)
