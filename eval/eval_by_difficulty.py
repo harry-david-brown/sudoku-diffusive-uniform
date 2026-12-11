@@ -1,13 +1,15 @@
 """Score a checkpoint by difficulty band on the hard test file. This is the standard report.
 
-  python eval_by_difficulty.py checkpoints/gidd_pu0_easyhard.pth 500
-  python eval_by_difficulty.py checkpoints/looped.pth 500 --iters 1024
+  python eval/eval_by_difficulty.py checkpoints/gidd_pu0_easyhard.pth 500
+  python eval/eval_by_difficulty.py checkpoints/looped.pth 500 --iters 1024
 
 Bands split the test file by backtrack rating and source (see sudoku/data.py). For each band: puzzles
 solved, unknown cells correct, and violated rows/columns/boxes per puzzle.
 """
 import argparse, time
 import torch
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # repo root, so `sudoku` imports from any folder
 from sudoku.data import HARD_TEST_PATH, read_hard, to_tensor, difficulty_bands
 from sudoku.metrics import score
 from sudoku.checkpoint import load_solver

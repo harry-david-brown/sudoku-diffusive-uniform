@@ -1,8 +1,8 @@
 """Does the loop take its own guesses back? Trace a looped model pass by pass.
 Works on looped GIDD checkpoints and on plain looped checkpoints (looped_sudoku.py, Sotaku's weights).
 
-  python loop_trace.py checkpoints/loopgidd_ce_pu02_desktop.pth 200
-  python loop_trace.py checkpoints/loopgidd_ce_pu0_desktop.pth 200 --bands EFGH
+  python eval/loop_trace.py checkpoints/loopgidd_ce_pu02_desktop.pth 200
+  python eval/loop_trace.py checkpoints/loopgidd_ce_pu0_desktop.pth 200 --bands EFGH
 
 The model is run from the fully masked grid for `--iters` passes with nothing committed (the 'loop'
 decoder) and its answer is read off after every pass. Reported per band:
@@ -16,6 +16,8 @@ the loop to revise, 'early errors fixed' should be clearly higher with 'early ri
 """
 import argparse
 import torch
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # repo root, so `sudoku` imports from any folder
 from sudoku.data import HARD_TEST_PATH, read_hard, to_tensor, difficulty_bands
 from sudoku.gidd import _start, T_EPS
 from sudoku.looped_gidd import LoopedGIDD

@@ -1,9 +1,9 @@
 """Train and evaluate the looped transformer (a port of Sotaku). Model code: sudoku/looped.py.
 
-  python looped_sudoku.py test                                  # checks the port, no data needed
-  python looped_sudoku.py bench                                 # 20 training steps, prints puzzles/second
-  python looped_sudoku.py train --steps 8000 --batch 128 --out checkpoints/looped.pth
-  python eval_by_difficulty.py checkpoints/looped.pth 500 --iters 128
+  python train/looped_sudoku.py test                                  # checks the port, no data needed
+  python train/looped_sudoku.py bench                                 # 20 training steps, prints puzzles/second
+  python train/looped_sudoku.py train --steps 8000 --batch 128 --out checkpoints/looped.pth
+  python eval/eval_by_difficulty.py checkpoints/looped.pth 500 --iters 128
 
 Training follows Sotaku's recipe: every step runs the network `--iters` times (default 16) and averages
 the loss over all of them; batches come from a reverse curriculum (hardest puzzles first, then
@@ -12,6 +12,8 @@ One Sotaku ingredient is off by default: starting 20% of batches from a later it
 """
 import argparse, math, os, time
 import torch
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # repo root, so `sudoku` imports from any folder
 from sudoku.data import HARD_TRAIN_PATH, load_hard
 from sudoku.looped import LoopedTransformer, looped_loss, solve_looped, backward_low_memory, autocast
 

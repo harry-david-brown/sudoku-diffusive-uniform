@@ -1,107 +1,188 @@
-# Neural Sudoku solvers
+# Can a model learn to take a guess back?
 
-Small transformers (about 800k parameters) trained to solve Sudoku, as a testbed for one question: what does
-a network need in order to solve constraint problems that require search, not just deduction?
+Small transformers (about 800 thousand parameters) trained to solve Sudoku, as a test of one idea: that
+**uniform diffusion**, which trains a model on grids containing wrong digits, lets it revise its own answer,
+and that this is what problems needing guess-and-backtrack require.
 
-Write-ups: [harrydavidbrown.com](https://harrydavidbrown.com).
+The founding paper is von Rütte et al., [*Generalized Interpolating Discrete Diffusion*](https://arxiv.org/abs/2503.04482)
+(GIDD, ICML 2025). The write-ups, in order, are at [harrydavidbrown.com](https://harrydavidbrown.com). This repo
+holds the code and trained weights for Posts 3 onward; Posts 1 and 2 used the [earlier repos](#earlier-repos).
 
-## What is here
+This is not a better Sudoku solver. A classical solver finishes any 9×9 puzzle in milliseconds.
 
-| | Model | File | Origin |
-|---|---|---|---|
-| **GIDD** | Masked / hybrid discrete diffusion. Fills the grid in rounds, most confident cells first. | `sudoku/gidd.py`, `gidd_sudoku.py` | Port of von Rütte et al., *Generalized Interpolating Discrete Diffusion* (ICML 2025), [reference code](https://github.com/dvruette/gidd) |
-| **Looped** | One 4-layer transformer run many times over, feeding its own predictions back in. | `sudoku/looped.py`, `looped_sudoku.py` | Port of Cheng Lou's [Sotaku](https://github.com/chenglou/sotaku) |
-| Two-head (archived) | An earlier detector-plus-corrector model. Not GIDD; kept for the record. | `legacy/two_head/` | Posts 3–5 |
+## What was found
 
-```
-sudoku/                 the library
-  data.py               datasets, encoding, difficulty bands
-  metrics.py            scoring
-  gidd.py               noise schedule, model, loss, samplers
-  looped.py             looped transformer
-  checkpoint.py         load any checkpoint as a solver
-gidd_sudoku.py          train / eval / test the GIDD model
-looped_sudoku.py        train / bench / test the looped model
-eval_by_difficulty.py   the standard report: results by difficulty band
-first_error.py          diagnostic: model vs simple deduction rules
-checkpoints/            trained weights
-legacy/                 superseded code and weights
-```
+1. **One pass is not enough.** Every model that makes a single pass per decision solves under 3% of puzzles
+   rated above 5, whatever it was trained on and in whatever order. It stops where simple deduction stops.
+2. **A loop removes that wall.** The same four layers run many times over, feeding their own predictions back
+   in ([Sotaku](https://github.com/chenglou/sotaku)'s design), solve 63–89% of the same puzzles.
+3. **Inside a looped diffusion model, wrong digits beat blanks by 14 to 33 points.** Two losses, two seeds each.
+4. **The mechanism is revision across loop passes.** Diffusion training with blanks alone loses most of the
+   loop's ability to fix its early mistakes; wrong digits keep it. A looped network with no diffusion revises too.
+5. **Against the plain loop it is a draw overall.** The wrong-digit model is about 10 points ahead on the
+   hardest collection in the dataset and 5 to 18 behind elsewhere.
 
-## Data
+Much of this had been published by others in 2025–26; see [Related work](#related-work).
 
-Neither dataset is in the repo.
+Solved %, 500 puzzles per band, every looped model decoded the same way (up to 256 passes, stop when the
+answer has held still for 8). Two training runs each, shown as seed 0 / seed 1:
 
-- **Easy:** Kaggle [1 million Sudoku games](https://www.kaggle.com/datasets/bryanpark/sudoku). Save as `sudoku.csv`.
-  30–36 givens, all solvable by simple deduction.
-- **Hard:** [imone/sudoku-hard-v2](https://huggingface.co/datasets/imone/sudoku-hard-v2) (the same puzzles as
-  `sapientinc/sudoku-extreme`). Each puzzle has a rating: the number of backtracks a solver needs. Save the two
-  files as `hard_train.csv` and `hard_test.csv`, or leave them in the Hugging Face cache.
-
-## How results are reported
-
-"Hard" is not one thing. The hard test file runs from rating 0 to 385, and clue count is not difficulty
-(17-clue puzzles are mostly rating 0). So every model is scored by band:
-
-```
-python eval_by_difficulty.py checkpoints/gidd_pu0_easyhard.pth 500
-python eval_by_difficulty.py checkpoints/looped.pth 500 --iters 128
-```
-
-Percent of puzzles solved, 500 per band:
-
-| Band | Givens | GIDD, easy-only | GIDD, easy → hard | GIDD, easy → hard, p_u = 0.2 |
+| Rating band | One pass, best | Looped, no diffusion | Looped diffusion, wrong digits (p_u = 0.2) | Looped diffusion, blanks only |
 |---|---|---|---|---|
-| Easy Kaggle, rating 0 | 33.8 | 100.0 | 100.0 | 100.0 |
-| Other, rating 0 | 25.5 | 41.6 | 83.4 | 66.6 |
-| 17-clue, rating 0 | 17.0 | 1.8 | 22.2 | 6.6 |
-| Rating 1–5 | 25.6 | 17.0 | 38.8 | 28.2 |
-| Rating 6–20 | 25.0 | 0.8 | 2.0 | 1.2 |
-| Rating 21–50 | 25.0 | 1.0 | 1.2 | 1.8 |
-| Rating 51–100 | 24.8 | 0.6 | 0.6 | 1.2 |
-| Rating > 100 | 24.0 | 0.0 | 1.2 | 0.6 |
+| 1–5 | 38.8 | 92.6 / 90.6 | 90.4 / 90.0 | 77.8 / 79.2 |
+| 6–20 | 2.0 | 65.8 / 63.0 | 67.6 / 69.0 | 30.0 / 32.2 |
+| 21–50 | 1.2 | 73.4 / 69.4 | 72.8 / 73.4 | 31.6 / 34.6 |
+| 51–100 | 0.6 | 84.8 / 83.6 | 78.8 / 80.6 | 47.2 / 49.0 |
+| > 100 | 1.2 | 88.6 / 87.2 | 77.8 / 77.6 | 57.8 / 59.6 |
 
-The GIDD models stop where simple deduction stops (`first_error.py`). Sotaku's published weights, loaded
-through `sudoku/looped.py`, solve 95–100% of every band at 128 iterations (40 puzzles per band). Those weights
-are included as `checkpoints/external/sotaku_v2.pt` (MIT licence, © Cheng Lou) so the comparison can be rerun:
+The blanks-only column uses that model's better decoder (commit four cells per round); the one-pass column
+commits one cell per pass. The looped models each saw 12.8 million puzzle presentations; the one-pass model had 20 epochs on easy
+puzzles and 20 more on 400 thousand hard ones. The rating is the number of times a backtracking solver had to guess.
+
+## Follow along
+
+| Post | What it does | Code | Weights (`checkpoints/`) |
+|---|---|---|---|
+| 1 | Autoregressive vs masked vs uniform diffusion on easy puzzles | [earlier repos](#earlier-repos) | in those repos |
+| 2 | Training on hard puzzles | [sudoku-diffusive-masked](https://github.com/harry-david-brown/sudoku-diffusive-masked) | in that repo |
+| 3–5 | A two-head detector-plus-corrector model; not GIDD, as Post 5 finds | `legacy/two_head/` | `legacy/two_head/` |
+| 6 | A faithful one-pass GIDD model | `sudoku/gidd.py`, `train/gidd_sudoku.py` | `gidd_pu0_easy`, `gidd_pu02_easy`, `gidd_pu0_easyhard`, `gidd_pu02_hard` |
+| 7 | Results by difficulty band; the cliff | `eval/eval_by_difficulty.py`, `eval/band_profile.py`, `eval/first_error.py` | `gidd_pu0_hardonly`, `gidd_pu0_allratings`, `gidd_pu0_reverse` |
+| 8 | Reading; Sotaku ported and checked against its published weights | `sudoku/looped.py` | `external/sotaku_v2.pt` |
+| 9 | The looped model trained on a laptop and a desktop | `train/looped_sudoku.py` | `looped_pilot`, `looped_pilot_nocurriculum`, `looped_desktop` |
+| 10 | The loop inside the diffusion model; measuring undo | `sudoku/looped_diffusion.py`, `sudoku/looped_gidd.py`, `train/looped_diffusion_sudoku.py`, `train/looped_gidd_sudoku.py`, `eval/undo_test.py`, `eval/loop_trace.py` | `loopdiff_desktop`, `loopgidd_pu02_desktop`, `loopgidd_pu0_desktop`, `loopgidd_ce_pu02_desktop`, `loopgidd_ce_pu0_desktop` and their `_seed1` twins |
+| 11 | Second seeds, the stopping rule, results by puzzle source, how many wrong digits | `eval/eval_by_difficulty.py --stop stable --by-source` | `looped_seed1_desktop`, `loopgidd_ce_pu01_desktop`, `loopgidd_ce_pu03_desktop`, `loopgidd_ce_pu02_late_desktop` |
+
+Every checkpoint is described in [`checkpoints/README.md`](checkpoints/README.md): what it is, the command that
+trained it, and its headline numbers.
+
+## Layout
 
 ```
-python eval_by_difficulty.py checkpoints/external/sotaku_v2.pt 500 --iters 1024
+sudoku/                      the library
+  data.py                    datasets, encoding, difficulty bands
+  metrics.py                 scoring
+  gidd.py                    GIDD: noise schedule, one-pass model, loss, samplers
+  looped.py                  looped transformer (port of Sotaku)
+  looped_diffusion.py        masked diffusion with a looped denoiser
+  looped_gidd.py             GIDD with a looped denoiser
+  checkpoint.py              load any checkpoint as a solver
+train/                       one script per model; each has train and test commands
+  gidd_sudoku.py             one-pass GIDD (p_u = 0 is masked diffusion)
+  looped_sudoku.py           looped transformer
+  looped_diffusion_sudoku.py looped masked diffusion, cross-entropy
+  looped_gidd_sudoku.py      looped GIDD (--loss gidd | ce, --pu)
+eval/                        measurements; all read a checkpoint and the hard test file
+  eval_by_difficulty.py      the standard report: solved % by difficulty band (and by source)
+  loop_trace.py              pass-by-pass trace of a looped model: does it revise?
+  undo_test.py               can a model take back a wrong digit, random or its own?
+  band_profile.py            what the two simplest Sudoku rules manage per band (no model needed)
+  first_error.py             one-pass model vs the simple rules: where does it first go wrong?
+  iters_to_solve.py          how many loop passes each puzzle takes
+  kz_fit.py                  violations against number of decoding rounds
+checkpoints/                 trained weights, about 3 MB each
+legacy/                      the two-head model of Posts 3–5, kept for the record
 ```
 
-## Running
+Run everything from the repo root.
+
+## Setup
 
 ```
 pip install -r requirements.txt
-
-python gidd_sudoku.py test          # 21 checks of the GIDD math against the paper
-python looped_sudoku.py test        # checks the Sotaku port
-
-# GIDD: 500k easy puzzles, then fine-tune on hard ones
-python gidd_sudoku.py train --pu 0.0 --out checkpoints/gidd_pu0_easy.pth
-python gidd_sudoku.py train --pu 0.0 --data hard --init checkpoints/gidd_pu0_easy.pth --lr 1e-4 --out checkpoints/gidd_pu0_easyhard.pth
-
-# Looped: size the run first, then train
-python looped_sudoku.py bench
-python looped_sudoku.py train --steps 8000 --batch 128 --out checkpoints/looped.pth
 ```
 
-### Memory and speed for the looped model
+Neither dataset is in the repo.
 
-Training runs the network 16 times per puzzle. Ordinary backpropagation keeps all 16 iterations in memory,
-about 130 MB per puzzle, so `--full-memory` only suits small batches (32 uses about 3 GB). By default the
-trainer replays one iteration at a time instead (`backward_low_memory` in `sudoku/looped.py`): about 12 MB
-per puzzle, identical gradients, somewhat more compute per step.
+- **Hard:** [imone/sudoku-hard-v2](https://huggingface.co/datasets/imone/sudoku-hard-v2), the same puzzles as
+  `sapientinc/sudoku-extreme`. Save the two files as `hard_train.csv` and `hard_test.csv` in the repo root, or
+  leave them in the Hugging Face cache. Needed for everything from Post 7 on.
+- **Easy:** Kaggle [1 million Sudoku games](https://www.kaggle.com/datasets/bryanpark/sudoku), saved as
+  `sudoku.csv`. Only needed to retrain the one-pass models of Post 6.
 
-On an NVIDIA card add `--amp` for 16-bit mixed precision:
+## Run
+
+Check the code without any data:
 
 ```
-python looped_sudoku.py bench --amp
-python looped_sudoku.py train --amp --batch 256 --steps 20000 --out checkpoints/looped.pth
+python train/gidd_sudoku.py test            # 21 checks of the GIDD math against the paper
+python train/looped_sudoku.py test          # checks the Sotaku port
+python train/looped_diffusion_sudoku.py test
+python train/looped_gidd_sudoku.py test
 ```
 
-`bench` tries several batch sizes and prints puzzles per second for each; run it before committing hours
-to a training run. Evaluation always uses 32-bit arithmetic.
+Score a checkpoint. It runs on a laptop CPU in a few minutes:
 
-`--pu` is the share of random digits in the diffusion noise; 0 is plain masked diffusion.
-Everything was developed on an Apple Silicon laptop (MPS).
+```
+# one-pass model, one cell committed per pass
+python eval/eval_by_difficulty.py checkpoints/gidd_pu0_easyhard.pth 500
+
+# any looped model, standard decoder
+python eval/eval_by_difficulty.py checkpoints/loopgidd_ce_pu02_desktop.pth 500 --sampler loop --iters 256 --stop stable
+python eval/eval_by_difficulty.py checkpoints/looped_desktop.pth 500 --iters 256 --stop stable
+
+# split the hard bands by the collection each puzzle came from
+python eval/eval_by_difficulty.py checkpoints/loopgidd_ce_pu02_desktop.pth 500 --sampler loop --iters 256 --stop stable --bands DEFGH --by-source
+
+# does the loop revise? compare a wrong-digit model with its blanks-only twin
+python eval/loop_trace.py checkpoints/loopgidd_ce_pu02_desktop.pth 500
+python eval/loop_trace.py checkpoints/loopgidd_ce_pu0_desktop.pth 500
+```
+
+Train. The looped runs below are the ones in the table above: 100,000 steps at batch 128, about nine hours on
+an RTX 2060 with `--amp` (16-bit, NVIDIA only).
+
+```
+python train/looped_sudoku.py train --steps 100000 --batch 128 --amp --out checkpoints/my_looped.pth
+python train/looped_gidd_sudoku.py train --loss ce --pu 0.2 --steps 100000 --batch 128 --amp --out checkpoints/my_uniform.pth
+python train/looped_gidd_sudoku.py train --loss ce --pu 0.0 --steps 100000 --batch 128 --amp --out checkpoints/my_masked.pth
+```
+
+`--pu` is the share of wrong digits in the noise; 0 is masked diffusion. `--seed` changes the run. Each
+checkpoint stores how it was trained, and the evaluation scripts print that line first.
+
+`python train/looped_sudoku.py bench` reports puzzles per second at several batch sizes; run it before
+committing hours to a training run. The looped trainer replays one pass at a time by default
+(`backward_low_memory`): about 12 MB per puzzle with identical gradients, against about 130 MB when all 16
+passes are kept (`--full-memory`).
+
+## How results are reported
+
+"Hard" is not one thing. The test file has 422,786 puzzles rated 0 to 385, and clue count is not difficulty:
+the 17-clue puzzles are almost all rating 0. So every model is scored on eight bands, 500 puzzles each:
+
+| | Band | Puzzles in file |
+|---|---|---|
+| A | Easy Kaggle, rating 0 | 9,954 |
+| B | 17-clue, rating 0 | 3,837 |
+| C | Other, rating 0 | 47,336 |
+| D | Rating 1–5 | 67,366 |
+| E | Rating 6–20 | 110,169 |
+| F | Rating 21–50 | 139,554 |
+| G | Rating 51–100 | 40,402 |
+| H | Rating > 100 | 4,168 |
+
+Looped models can drift off a correct answer when run deeper than they were trained, so they are all decoded
+with `--iters 256 --stop stable`: stop once the answer has not changed for 8 passes. It uses no Sudoku rules.
+
+Seed-to-seed differences are 2 to 4 points on a whole band and 5 to 9 on a single source within a band.
+
+## Earlier repos
+
+Posts 1 and 2 were written before this repo existed. Their code is archived as it was:
+
+- [sudoku-norvig](https://github.com/harry-david-brown/sudoku-norvig): the classical solver used as a baseline
+- [sudoku-autoregressive-transformer](https://github.com/harry-david-brown/sudoku-autoregressive-transformer)
+- [sudoku-diffusive-masked](https://github.com/harry-david-brown/sudoku-diffusive-masked)
+- [sudoku-diffusive-uniform-naive](https://github.com/harry-david-brown/sudoku-diffusive-uniform-naive)
+
+## Related work
+
+- von Rütte et al., *Generalized Interpolating Discrete Diffusion*, ICML 2025. [arXiv 2503.04482](https://arxiv.org/abs/2503.04482). [Reference code](https://github.com/dvruette/gidd), from which `sudoku/gidd.py` is ported.
+- Lou, [*Sotaku*](https://github.com/chenglou/sotaku), 2026. The looped transformer. Its published weights are
+  included as `checkpoints/external/sotaku_v2.pt` (MIT licence, © Cheng Lou) so the comparison can be rerun.
+- Wang et al., *Hierarchical Reasoning Model*, 2025. [arXiv 2506.21734](https://arxiv.org/abs/2506.21734). Source of the dataset.
+- Drozdova, Sirbu et al., *Diffusion as a Training Curriculum for Timestep-Free Iterative Reasoning*, 2026. [arXiv 2609.01449](https://arxiv.org/abs/2609.01449). A looped, timestep-free denoiser with continuous noise; 99.90% on this dataset.
+- Kornhardt et al., *Self-Aware Markov Models for Discrete Reasoning*, 2026. [arXiv 2603.16661](https://arxiv.org/abs/2603.16661). Trains on the model's own errors.
+- Ren & Liu, *Are Your Reasoning Models Reasoning or Guessing?*, NeurIPS 2026. [arXiv 2601.10679](https://arxiv.org/abs/2601.10679). Looped models leaving correct answers.
+- Cameron et al., *One Step Forward and K Steps Back: Denoising Recursion Models*, ICML 2026. Masked targets with a recursive model.

@@ -1,9 +1,9 @@
 """Train masked diffusion with a looped denoiser. Model and sampler: sudoku/looped_diffusion.py.
 
-  python looped_diffusion_sudoku.py test
-  python looped_diffusion_sudoku.py train --steps 100000 --batch 128 --lr 1e-3 --amp --full-memory --out checkpoints/loopdiff.pth
-  python eval_by_difficulty.py checkpoints/loopdiff.pth 500 --iters 64               # decode by looping only
-  python eval_by_difficulty.py checkpoints/loopdiff.pth 500 --iters 16 --commit 4    # decode by committing 4 cells per round
+  python train/looped_diffusion_sudoku.py test
+  python train/looped_diffusion_sudoku.py train --steps 100000 --batch 128 --lr 1e-3 --amp --full-memory --out checkpoints/loopdiff.pth
+  python eval/eval_by_difficulty.py checkpoints/loopdiff.pth 500 --iters 64               # decode by looping only
+  python eval/eval_by_difficulty.py checkpoints/loopdiff.pth 500 --iters 16 --commit 4    # decode by committing 4 cells per round
 
 This is looped_sudoku.py's training loop with one change: before each step, every puzzle in the batch has a
 random share of its blank cells filled in from the solution (mask_for_training), and the model is trained
@@ -13,6 +13,8 @@ looped_sudoku.py with the same flags differ only in that one line.
 """
 import argparse, math, os, time
 import torch
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # repo root, so `sudoku` imports from any folder
 from sudoku.data import HARD_TRAIN_PATH, load_hard
 from sudoku.looped import LoopedTransformer, looped_loss, backward_low_memory, autocast
 from sudoku.looped_diffusion import mask_for_training, solve_commit

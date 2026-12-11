@@ -2,9 +2,11 @@
 rules can fill (naked and hidden singles, to a fixed point) with how many cells the model fills correctly,
 one per pass in confidence order, before its first mistake.
 
-  python first_error.py checkpoints/gidd_pu0_easyhard.pth 150
+  python eval/first_error.py checkpoints/gidd_pu0_easyhard.pth 150
 """
 import sys, torch, pandas as pd, numpy as np
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # repo root, so `sudoku` imports from any folder
 from sudoku import gidd as g
 from sudoku.data import HARD_TEST_PATH, read_hard, to_tensor
 ck_path, n = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 150

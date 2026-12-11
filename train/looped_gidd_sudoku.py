@@ -1,11 +1,11 @@
 """Train looped GIDD: hybrid (mask + uniform noise) diffusion with a looped denoiser. Model: sudoku/looped_gidd.py.
 
-  python looped_gidd_sudoku.py test
-  python looped_gidd_sudoku.py train --pu 0.2 --steps 100000 --batch 128 --lr 1e-3 --amp --out checkpoints/loopgidd_pu02.pth
-  python looped_gidd_sudoku.py train --pu 0.2 --loss ce ...        # plain cross-entropy instead of the GIDD loss
-  python eval_by_difficulty.py checkpoints/loopgidd_pu02.pth 500 --sampler loop --iters 64
-  python eval_by_difficulty.py checkpoints/loopgidd_pu02.pth 500 --sampler confidence --iters 16 --commit 4
-  python eval_by_difficulty.py checkpoints/loopgidd_pu02.pth 500 --sampler ancestral+correct --iters 16
+  python train/looped_gidd_sudoku.py test
+  python train/looped_gidd_sudoku.py train --pu 0.2 --steps 100000 --batch 128 --lr 1e-3 --amp --out checkpoints/loopgidd_pu02.pth
+  python train/looped_gidd_sudoku.py train --pu 0.2 --loss ce ...        # plain cross-entropy instead of the GIDD loss
+  python eval/eval_by_difficulty.py checkpoints/loopgidd_pu02.pth 500 --sampler loop --iters 64
+  python eval/eval_by_difficulty.py checkpoints/loopgidd_pu02.pth 500 --sampler confidence --iters 16 --commit 4
+  python eval/eval_by_difficulty.py checkpoints/loopgidd_pu02.pth 500 --sampler ancestral+correct --iters 16
 
 --pu is the share of random digits in the noise at t = 1/2; --pu 0 is masked diffusion.
 Optimizer, schedule, curriculum and 16-bit option are the looped model's (looped_sudoku.py), so runs are
@@ -14,6 +14,8 @@ puzzle in 32-bit, a quarter of that with --amp), so size the batch accordingly.
 """
 import argparse, math, os, time
 import torch
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # repo root, so `sudoku` imports from any folder
 from sudoku.data import HARD_TRAIN_PATH, load_hard
 from sudoku.gidd import HybridSchedule, sample_t, make_noisy
 from sudoku.looped import autocast

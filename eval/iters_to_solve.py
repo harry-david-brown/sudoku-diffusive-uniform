@@ -1,7 +1,7 @@
 """Measure difficulty with a looped model: how many iterations does each puzzle take?
 
-  python iters_to_solve.py checkpoints/looped_desktop.pth 500
-  python iters_to_solve.py checkpoints/looped_desktop.pth 500 --iters 256 --bands DEFGH --csv out.csv
+  python eval/iters_to_solve.py checkpoints/looped_desktop.pth 500
+  python eval/iters_to_solve.py checkpoints/looped_desktop.pth 500 --iters 256 --bands DEFGH --csv out.csv
 
 For every puzzle the model is run for `--iters` iterations and its answer is read off after each one.
 Recorded per puzzle: the first iteration at which the answer is fully correct (or never), whether it is
@@ -11,6 +11,8 @@ Reported per band, then by clue count and by rating within the hard bands. `--cs
 """
 import argparse
 import torch, pandas as pd
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # repo root, so `sudoku` imports from any folder
 from sudoku.data import HARD_TEST_PATH, read_hard, to_tensor, difficulty_bands
 from sudoku.looped import LoopedTransformer
 

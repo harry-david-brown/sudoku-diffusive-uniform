@@ -1,10 +1,10 @@
 """Train and evaluate the GIDD (masked / hybrid diffusion) Sudoku model. Model code: sudoku/gidd.py.
 
-  python gidd_sudoku.py test                                   # math checks against the paper, no data needed
-  python gidd_sudoku.py train --pu 0.0 --out checkpoints/gidd_pu0_easy.pth
-  python gidd_sudoku.py train --pu 0.0 --data hard --init checkpoints/gidd_pu0_easy.pth --lr 1e-4 --out checkpoints/gidd_pu0_easyhard.pth
-  python gidd_sudoku.py eval  --ckpt checkpoints/gidd_pu0_easy.pth --sampler confidence --k 5
-  python gidd_sudoku.py train --pu 0.0 --data hard --min-rating -1 --curriculum reverse --out checkpoints/gidd_pu0_reverse.pth
+  python train/gidd_sudoku.py test                                   # math checks against the paper, no data needed
+  python train/gidd_sudoku.py train --pu 0.0 --out checkpoints/gidd_pu0_easy.pth
+  python train/gidd_sudoku.py train --pu 0.0 --data hard --init checkpoints/gidd_pu0_easy.pth --lr 1e-4 --out checkpoints/gidd_pu0_easyhard.pth
+  python train/gidd_sudoku.py eval  --ckpt checkpoints/gidd_pu0_easy.pth --sampler confidence --k 5
+  python train/gidd_sudoku.py train --pu 0.0 --data hard --min-rating -1 --curriculum reverse --out checkpoints/gidd_pu0_reverse.pth
 
 --curriculum reverse is Sotaku's schedule (hardest puzzles first, easier ones added in phases; looped_sudoku.PHASES).
 It needs --data hard --min-rating -1 and draws each batch at random from the current phase's pool.
@@ -15,6 +15,8 @@ For results by difficulty band use eval_by_difficulty.py.
 import argparse, os, time
 import torch
 import torch.nn.functional as F
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # repo root, so `sudoku` imports from any folder
 from sudoku.data import load_data, load_easy, load_hard, HARD_TRAIN_PATH, HARD_TEST_PATH
 from sudoku.metrics import violations
 from sudoku.gidd import (HybridSchedule, SudokuGIDD, gidd_loss, sample_t, make_noisy, sample_confidence,

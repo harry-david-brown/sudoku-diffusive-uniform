@@ -1,7 +1,7 @@
 """Measure undo: can a model trained with uniform noise take back a wrong digit?
 
-  python undo_test.py checkpoints/loopgidd_pu02_desktop.pth 200
-  python undo_test.py checkpoints/gidd_pu02_hard.pth 200 --bands EFGH
+  python eval/undo_test.py checkpoints/loopgidd_pu02_desktop.pth 200
+  python eval/undo_test.py checkpoints/gidd_pu02_hard.pth 200 --bands EFGH
 
 Works on looped GIDD checkpoints and on the single-pass GIDD checkpoints (gidd_sudoku.py).
 
@@ -24,6 +24,8 @@ cannot revise. The cells it got wrong are its own errors. Then, on that finished
 """
 import argparse
 import torch
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # repo root, so `sudoku` imports from any folder
 from sudoku.data import HARD_TEST_PATH, read_hard, to_tensor, difficulty_bands
 from sudoku.metrics import violations
 from sudoku.gidd import SudokuGIDD, HybridSchedule, make_noisy, sample_confidence, self_correct, MASK

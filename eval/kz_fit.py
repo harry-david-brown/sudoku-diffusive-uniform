@@ -4,11 +4,13 @@ For a masked (GIDD, p_u = 0) checkpoint, decode the same puzzles committing k ce
 and record the exact number of rounds and the violated rows/columns/boxes. If violations ~ rounds^(-alpha),
 log(violations) against log(rounds) is a straight line with slope -alpha.
 
-  python kz_fit.py checkpoints/gidd_pu0_easyhard.pth 200
-  python kz_fit.py checkpoints/gidd_pu0_easyhard.pth 200 '> 50'     # one band only
+  python eval/kz_fit.py checkpoints/gidd_pu0_easyhard.pth 200
+  python eval/kz_fit.py checkpoints/gidd_pu0_easyhard.pth 200 '> 50'     # one band only
 """
 import sys, math
 import numpy as np, torch
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # repo root, so `sudoku` imports from any folder
 from sudoku.data import HARD_TEST_PATH, read_hard, to_tensor
 from sudoku.gidd import SudokuGIDD, sample_confidence
 from sudoku.metrics import violations
