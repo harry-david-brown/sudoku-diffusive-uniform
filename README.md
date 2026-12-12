@@ -24,8 +24,10 @@ This is not a better Sudoku solver. A classical solver finishes any 9×9 puzzle 
 
 Much of this had been published by others in 2025–26; see [Related work](#related-work).
 
-Solved %, 500 puzzles per band, every looped model decoded the same way (up to 256 passes, stop when the
-answer has held still for 8). Two training runs each, shown as seed 0 / seed 1:
+Solved %, 500 puzzles per band. Two training runs each, shown as seed 0 / seed 1. The looped columns are not all
+decoded the same way: "Looped, no diffusion" and "wrong digits" run up to 256 passes and stop once the answer has
+held still for 8; "blanks only" commits four cells per round of 16 passes. The command for each column is under
+[Reproducing the table](#reproducing-the-table).
 
 | Rating band | One pass, best | Looped, no diffusion | Looped diffusion, wrong digits (p_u = 0.2) | Looped diffusion, blanks only |
 |---|---|---|---|---|
@@ -35,8 +37,9 @@ answer has held still for 8). Two training runs each, shown as seed 0 / seed 1:
 | 51–100 | 0.6 | 84.8 / 83.6 | 78.8 / 80.6 | 47.2 / 49.0 |
 | > 100 | 1.2 | 88.6 / 87.2 | 77.8 / 77.6 | 57.8 / 59.6 |
 
-The blanks-only column uses that model's better decoder (commit four cells per round); the one-pass column
-commits one cell per pass. The looped models each saw 12.8 million puzzle presentations; the one-pass model had 20 epochs on easy
+The blanks-only column uses that model's better decoder (commit four cells per round); with the 256-pass decoder
+of the other two columns it solves less still (see [`checkpoints/README.md`](checkpoints/README.md)). The one-pass
+column commits one cell per pass. The looped models each saw 12.8 million puzzle presentations; the one-pass model had 20 epochs on easy
 puzzles and 20 more on 400 thousand hard ones. The rating is the number of times a backtracking solver had to guess.
 
 ## Follow along
@@ -96,7 +99,8 @@ Neither dataset is in the repo.
 
 - **Hard:** [imone/sudoku-hard-v2](https://huggingface.co/datasets/imone/sudoku-hard-v2), the same puzzles as
   `sapientinc/sudoku-extreme`. Save the two files as `hard_train.csv` and `hard_test.csv` in the repo root, or
-  leave them in the Hugging Face cache. Needed for everything from Post 7 on.
+  leave them in the Hugging Face cache. Scoring needs only `hard_test.csv`; training the looped and hard-data
+  models needs `hard_train.csv`. Needed for everything from Post 7 on.
 - **Easy:** Kaggle [1 million Sudoku games](https://www.kaggle.com/datasets/bryanpark/sudoku), saved as
   `sudoku.csv`. Only needed to retrain the one-pass models of Post 6.
 
@@ -111,13 +115,14 @@ python train/looped_diffusion_sudoku.py test
 python train/looped_gidd_sudoku.py test
 ```
 
-Score a checkpoint. It runs on a laptop CPU in a few minutes:
+Score a checkpoint. A looped checkpoint takes about 10 to 20 minutes for all eight bands on a 4-core CPU;
+`--bands DEFGH` scores only the rated bands of the table above:
 
 ```
 # one-pass model, one cell committed per pass
 python eval/eval_by_difficulty.py checkpoints/gidd_pu0_easyhard.pth 500
 
-# any looped model, standard decoder
+# looped models, standard decoder (the table's blanks-only column uses commit-four instead; see below)
 python eval/eval_by_difficulty.py checkpoints/loopgidd_ce_pu02_desktop.pth 500 --sampler loop --iters 256 --stop stable
 python eval/eval_by_difficulty.py checkpoints/looped_desktop.pth 500 --iters 256 --stop stable
 
@@ -139,7 +144,9 @@ python train/looped_gidd_sudoku.py train --loss ce --pu 0.0 --steps 100000 --bat
 ```
 
 `--pu` is the share of wrong digits in the noise; 0 is masked diffusion. `--seed` changes the run. Each
-checkpoint stores how it was trained, and the evaluation scripts print that line first.
+checkpoint stores a line on how it was trained (model, loss, `p_u`, steps, batch, curriculum), and the evaluation
+scripts print that line first. The line does not include the seed or the training file, so the seed 0 and seed 1
+checkpoints read the same and are told apart only by file name.
 
 `python train/looped_sudoku.py bench` reports puzzles per second at several batch sizes; run it before
 committing hours to a training run. The looped trainer replays one pass at a time by default
@@ -166,6 +173,45 @@ Looped models can drift off a correct answer when run deeper than they were trai
 with `--iters 256 --stop stable`: stop once the answer has not changed for 8 passes. It uses no Sudoku rules.
 
 Seed-to-seed differences are 2 to 4 points on a whole band and 5 to 9 on a single source within a band.
+
+## Reproducing the table
+
+The commands behind each column, run from the repo root with the test file below saved as `hard_test.csv`:
+
+```
+# One pass, best
+python eval/eval_by_difficulty.py checkpoints/gidd_pu0_easyhard.pth 500 --bands DEFGH
+
+# Looped, no diffusion (seed 0, seed 1)
+python eval/eval_by_difficulty.py checkpoints/looped_desktop.pth 500 --iters 256 --stop stable --bands DEFGH
+python eval/eval_by_difficulty.py checkpoints/looped_seed1_desktop.pth 500 --iters 256 --stop stable --bands DEFGH
+
+# Looped diffusion, wrong digits (seed 0, seed 1)
+python eval/eval_by_difficulty.py checkpoints/loopgidd_ce_pu02_desktop.pth 500 --sampler loop --iters 256 --stop stable --bands DEFGH
+python eval/eval_by_difficulty.py checkpoints/loopgidd_ce_pu02_seed1_desktop.pth 500 --sampler loop --iters 256 --stop stable --bands DEFGH
+
+# Looped diffusion, blanks only (seed 0, seed 1): commit four cells per round of 16 passes
+python eval/eval_by_difficulty.py checkpoints/loopgidd_ce_pu0_desktop.pth 500 --sampler confidence --iters 16 --commit 4 --bands DEFGH
+python eval/eval_by_difficulty.py checkpoints/loopgidd_ce_pu0_seed1_desktop.pth 500 --sampler confidence --iters 16 --commit 4 --bands DEFGH
+```
+
+**Which puzzles are scored.** Each band is `sample(n=500, random_state=0)` over that band's rows of `hard_test.csv`
+(`eval/eval_by_difficulty.py`), so the 500 puzzles depend on the file's row order: the same puzzles in another
+order give a different sample. The copy checked against the table is `test.csv` of `sapientinc/sudoku-extreme`,
+422,786 puzzles, sha256 `a2fd52aea23d331d5b4ee723c856236e838a9fb9a70e66f4e0e0cf26c338c6a8`. Whether
+`imone/sudoku-hard-v2`'s `test.csv` is byte-identical to it has not been checked.
+
+**Device and versions.** The device and library versions the table was made with were not recorded. The script
+chooses the device itself: Apple GPU (MPS) if present, else NVIDIA (CUDA), else CPU. Rescored with the commands
+above on a 4-core CPU (torch 2.15.0, numpy 2.5.5, pandas 3.1.2, Python 3.13), 11 of the 30 looped cells match the
+table exactly and the other 19 differ by 0.2 to 1.4 points; a repeat run on the same machine gave identical numbers.
+The remaining differences are probably the device or library versions; that has not been tested.
+
+**Training data and overlap.** The looped trainers read `--train-file`, by default `hard_train.csv` in the repo
+root, or else `train.csv` of `imone/sudoku-hard-v2` in the Hugging Face cache (snapshot `58942f9`, `sudoku/data.py`).
+Each draws a pool of up to 1,000,000 puzzles of all ratings from it (`--pool`). The checkpoints do not record which
+file was used or its checksum, and nothing in this repo checks the test puzzles against the training puzzles, so
+overlap between them is unchecked.
 
 ## Earlier repos
 
