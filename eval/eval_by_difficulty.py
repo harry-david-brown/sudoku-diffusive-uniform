@@ -2,6 +2,7 @@
 
   python eval/eval_by_difficulty.py checkpoints/gidd_pu0_easyhard.pth 500
   python eval/eval_by_difficulty.py checkpoints/looped.pth 500 --iters 1024
+  python eval/eval_by_difficulty.py checkpoints/looped.pth 2000 --iters 256 --stop stable --paper-splits
 
 Bands split the test file by backtrack rating and source (see sudoku/data.py). For each band: puzzles
 solved, unknown cells correct, and violated rows/columns/boxes per puzzle.
@@ -23,6 +24,7 @@ ap.add_argument('--batch', type=int, default=250); ap.add_argument('--bands', de
 ap.add_argument('--sampler', default=None, help='looped GIDD: loop | confidence | ancestral | ancestral+correct')
 ap.add_argument('--stop', default=None, choices=['rules', 'stable'], help='looped models, loop decoding: freeze an answer once it stops changing (stable) or, looped GIDD only, once it breaks no rule (rules)')
 ap.add_argument('--patience', type=int, default=8, help='--stop stable: how many unchanged iterations count as stable')
+ap.add_argument('--paper-splits', action='store_true', help='instead of bands: a random sample of the whole test file, and of the boards with at most 22 clues (the two test sets of Casado Noguerales et al. 2026)')
 ap.add_argument('--by-source', action='store_true', help='split each band by the collection its puzzles came from (sources with at least 100 puzzles in the band)')
 a = ap.parse_args()
 
@@ -41,6 +43,12 @@ def report(name, d):
     print(f"{name:26s} n={len(d):3d} givens {d.givens.mean():4.1f}  solved {solved / len(d) * 100:5.1f}%  "
           f"cells {cells / unk * 100:5.1f}%  viol {viol / len(d):5.2f}  ({time.time() - t0:.0f}s)", flush=True)
 
+
+if a.paper_splits:
+    report('whole test file', df.sample(n=min(a.n, len(df)), random_state=0))
+    low = df[df.givens <= 22]
+    report(f'at most 22 clues ({len(low) / len(df) * 100:.1f}%)', low.sample(n=min(a.n, len(low)), random_state=0))
+    raise SystemExit
 
 for name, mask in difficulty_bands(df):
     if name[0] not in a.bands:
