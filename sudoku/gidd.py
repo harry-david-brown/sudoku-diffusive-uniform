@@ -152,6 +152,26 @@ def make_noisy(puzzles, solutions, t, sched):
 
 
 # ── Samplers ───────────────────────────────────────────────────────────────────
+def to_cavity(probs, z_state, t, sched):
+    """Convert a denoiser head to the cavity the paper's sampler formulas assume.
+    The GIDD loss trains x_theta toward the clean digit given every *other* cell (the cavity; Casado
+    Noguerales et al. 2026, arXiv 2607.05381). Cross-entropy on the clean digit trains the denoiser, which
+    also uses the digit the cell is showing: denoiser(c) is proportional to cavity(c) * q_t(z_t | c).
+    Eq. 16 and the self-correction step multiply by q_t(z_t | c) themselves, so a denoiser head must have
+    that factor divided out first or it is counted twice. No-op on masked cells (the factor is the same
+    for every c) and for p_u = 0 (masked diffusion, where the two heads coincide).
+    probs: [B,81,9] over digits; z_state: [B,81] state shown (0..8 digit, 9 MASK); t: [B]."""
+    if sched.p_uniform < 1e-6:
+        return probs
+    alpha, beta_pi = sched.alpha_betapi(t)                                        # [B,1], [B,10]
+    bp_z = beta_pi[:, None, :].expand(-1, z_state.shape[1], -1).gather(-1, z_state.unsqueeze(-1))   # [B,81,1]
+    shown = F.one_hot(z_state, N_STATES)[..., :N_DIGITS].to(probs.dtype)          # 1 where c == z_t
+    factor = alpha[:, :, None] * shown + bp_z                                     # q_t(z_t | c)
+    out = probs / factor.clamp(min=1e-12)
+    out = out / out.sum(-1, keepdim=True)
+    return torch.where((z_state == N_DIGITS).unsqueeze(-1), probs, out)
+
+
 def _start(puzzles):
     given = puzzles != 0
     return torch.where(given, puzzles, torch.full_like(puzzles, MASK)), given
@@ -179,16 +199,21 @@ def sample_confidence(model, puzzles, k=5, margin=False):
 
 
 @torch.no_grad()
-def sample_ancestral(model, puzzles, sched, steps=64):
+def sample_ancestral(model, puzzles, sched, steps=64, head='cavity'):
     """Ancestral sampling (Eq. 16; reference GiddSampler). Every unknown cell is
-    resampled at every step, so with p_u > 0 a filled cell can change."""
+    resampled at every step, so with p_u > 0 a filled cell can change.
+    head: 'cavity' for a model trained with the GIDD loss, 'denoiser' for one trained with cross-entropy
+    (see to_cavity)."""
     z, given = _start(puzzles)
     B = puzzles.shape[0]
     ts = (1 - 2 * T_EPS) * torch.linspace(0, 1, steps + 1, device=puzzles.device) + T_EPS
     for i in range(steps, 0, -1):
         t, s = ts[i].expand(B), ts[i - 1].expand(B)
-        x_hat = F.pad(model(z, t, given).softmax(-1), (0, 1))
         z_state = tokens_to_state(z)
+        probs = model(z, t, given).softmax(-1)
+        if head == 'denoiser':
+            probs = to_cavity(probs, z_state, t, sched)
+        x_hat = F.pad(probs, (0, 1))
         q_s, q_t = sched.probs_at_t(x_hat, s), sched.probs_at_t(x_hat, t)
         q_zt = q_t.gather(-1, z_state.unsqueeze(-1))
         a_t, bp_t = sched.alpha_betapi(t); a_s, bp_s = sched.alpha_betapi(s)
@@ -206,15 +231,19 @@ def sample_ancestral(model, puzzles, sched, steps=64):
 
 
 @torch.no_grad()
-def self_correct(model, z, given, temp=0.1, t0=0.01, max_steps=128, patience=32):
+def self_correct(model, z, given, temp=0.1, t0=0.01, max_steps=128, patience=32, head='cavity', sched=None):
     """Self-correction step (Sec. 3.4, App. C Algorithm 1; reference correction_step).
-    Resample every unknown cell, commit the single most confident change, repeat."""
+    Resample every unknown cell, commit the single most confident change, repeat.
+    head='denoiser' (needs sched): read a cross-entropy model as the cavity the algorithm was written for,
+    i.e. ask what the other cells say about a cell, without the digit it is showing (see to_cavity)."""
     B = z.shape[0]
     t = torch.full((B,), t0, device=z.device)
     best = torch.zeros(B, device=z.device); stale = torch.zeros(B, device=z.device)
     active = torch.ones(B, dtype=torch.bool, device=z.device)
     for _ in range(max_steps):
         logits = model(z, t, given)
+        if head == 'denoiser' and sched is not None:
+            logits = to_cavity(logits.softmax(-1), tokens_to_state(z), t, sched).clamp(min=1e-30).log()
         p = (logits / temp).softmax(-1)
         prop = torch.multinomial(p.reshape(-1, N_DIGITS), 1).reshape(z.shape) + 1
         score = ((prop != z) & ~given).float() * p.gather(-1, (prop - 1).unsqueeze(-1)).squeeze(-1)

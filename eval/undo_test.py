@@ -28,7 +28,7 @@ import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # repo root, so `sudoku` imports from any folder
 from sudoku.data import HARD_TEST_PATH, read_hard, to_tensor, difficulty_bands
 from sudoku.metrics import violations
-from sudoku.gidd import SudokuGIDD, HybridSchedule, make_noisy, sample_confidence, self_correct, MASK
+from sudoku.gidd import SudokuGIDD, HybridSchedule, make_noisy, sample_confidence, self_correct, MASK, to_cavity, tokens_to_state
 
 ap = argparse.ArgumentParser()
 ap.add_argument('ckpt'); ap.add_argument('n', type=int, nargs='?', default=200)
@@ -36,6 +36,7 @@ ap.add_argument('--iters', type=int, default=16, help='looped GIDD: passes per d
 ap.add_argument('--k', type=int, default=4, help='cells committed per call when solving')
 ap.add_argument('--pu', type=float, default=0.2, help='share of random digits in the Part 1 test noise')
 ap.add_argument('--bands', default='DEFGH'); ap.add_argument('--batch', type=int, default=250)
+ap.add_argument('--read', default='as-trained', choices=['as-trained', 'cavity'], help="cavity: for a cross-entropy checkpoint, divide out the evidence of the digit a cell is showing before reading the model's answer (gidd.to_cavity), i.e. ask what the other cells say")
 ap.add_argument('--t0', type=float, default=0.01, help='noise level the model is told when shown a finished grid')
 a = ap.parse_args()
 
@@ -48,6 +49,13 @@ if ck.get('kind') == 'looped_gidd':
 else:
     model = SudokuGIDD().to(device); model.load_state_dict(ck['model']); model.eval()
     den = model; what = f"single-pass GIDD p_u={ck['pu']}, trained on {ck['data']}"
+look = den                                   # how the model's answer is read when it is shown digits
+if a.read == 'cavity' and ck.get('loss') == 'ce' and ck['pu'] > 0:
+    ck_sched = HybridSchedule(ck['pu'])
+    def look(z_tok, t, given):
+        pr = to_cavity(den(z_tok, t, given).softmax(-1), tokens_to_state(z_tok), t, ck_sched)
+        return pr.clamp(min=1e-30).log()
+    what += '; head read as cavity'
 print(f"{a.ckpt}: {what}")
 torch.manual_seed(0)
 sched = HybridSchedule(a.pu)
@@ -77,7 +85,7 @@ with torch.no_grad():
             for p, s in batches(P, S):
                 t = torch.full((len(p),), tv, device=device)
                 z_tok, z_state, x_state, unknown = make_noisy(p, s, t, sched)
-                pred = den(z_tok, t, ~unknown).argmax(-1)
+                pred = look(z_tok, t, ~unknown).argmax(-1)
                 masked = unknown & (z_state == 9); wrong = unknown & (z_state != 9) & (z_state != x_state)
                 right = unknown & (z_state == x_state)
                 c['m'] += masked.sum().item(); c['mr'] += (masked & (pred == x_state)).sum().item()
@@ -100,7 +108,7 @@ with torch.no_grad():
             g = sample_confidence(den, p, a.k)
             err = unknown & (g != s); okc = unknown & (g == s)
             t = torch.full((len(p),), a.t0, device=device)
-            pred = den(g, t, given).argmax(-1) + 1
+            pred = look(g, t, given).argmax(-1) + 1
             c['n'] += len(p); c['solved'] += (~err.any(1)).sum().item(); c['failed'] += err.any(1).sum().item()
             c['err'] += err.sum().item(); c['flag'] += (err & (pred != g)).sum().item(); c['fix'] += (err & (pred == s)).sum().item()
             c['ok'] += okc.sum().item(); c['brk'] += (okc & (pred != s)).sum().item()
@@ -111,11 +119,11 @@ with torch.no_grad():
             rank = score.argsort(1).argsort(1)
             pick = (rank < n_err) & unknown
             r = torch.where(pick, (s - 1 + torch.randint(1, 9, p.shape, device=device)) % 9 + 1, s)
-            rpred = den(r, t, given).argmax(-1) + 1
+            rpred = look(r, t, given).argmax(-1) + 1
             c['rviol'] += violations(r)[failed].sum().item()
             c['rerr'] += pick.sum().item(); c['rflag'] += (pick & (rpred != r)).sum().item(); c['rfix'] += (pick & (rpred == s)).sum().item()
             # the paper's self-correction loop on the model's own grid
-            g2 = self_correct(den, g.clone(), given)
+            g2 = self_correct(look, g.clone(), given)
             c['rep'] += (err & (g2 == s)).sum().item(); c['brk2'] += (okc & (g2 != s)).sum().item()
             c['solved2'] += (g2 == s).all(1).sum().item()
         nf = max(1, c['failed'])

@@ -102,8 +102,11 @@ class Denoiser:
 
 
 @torch.no_grad()
-def solve(model, puzzles, sched, sampler='confidence', iters=16, k=4, steps=32, stop=None, patience=8):
-    """sampler:
+def solve(model, puzzles, sched, sampler='confidence', iters=16, k=4, steps=32, stop=None, patience=8, head='cavity'):
+    """head: 'cavity' for a model trained with the GIDD loss, 'denoiser' for cross-entropy. Only the
+    ancestral sampler and the self-correction step use it (gidd.to_cavity); loop and confidence decoding
+    read masked cells only, where the two are the same.
+    sampler:
       'loop'        one denoising call from the fully masked grid, `iters` passes, read everything off.
                     The looped model's way of solving; no cell is committed and no noise level is stepped.
       'confidence'  commit the k most confident masked cells per call (cannot revise)
@@ -143,7 +146,7 @@ def solve(model, puzzles, sched, sampler='confidence', iters=16, k=4, steps=32, 
         return out
     if sampler == 'confidence':
         return sample_confidence(den, puzzles, k)
-    z = sample_ancestral(den, puzzles, sched, steps)
+    z = sample_ancestral(den, puzzles, sched, steps, head=head)
     if sampler == 'ancestral+correct':
-        z = self_correct(den, z, puzzles != 0)
+        z = self_correct(den, z, puzzles != 0, head=head, sched=sched)
     return z

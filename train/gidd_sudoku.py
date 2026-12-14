@@ -19,7 +19,7 @@ import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # repo root, so `sudoku` imports from any folder
 from sudoku.data import load_data, load_easy, load_hard, HARD_TRAIN_PATH, HARD_TEST_PATH
 from sudoku.metrics import violations
-from sudoku.gidd import (HybridSchedule, SudokuGIDD, gidd_loss, sample_t, make_noisy, sample_confidence,
+from sudoku.gidd import (HybridSchedule, SudokuGIDD, gidd_loss, sample_t, make_noisy, sample_confidence, to_cavity,
                          sample_ancestral, self_correct, N_STATES, N_DIGITS)
 
 
@@ -173,6 +173,18 @@ def cmd_test(a):
     for pu in (0.0, 0.2):
         ok(f"p_u={pu}: ancestral sampler recovers the solution with an oracle",
            (sample_ancestral(oracle, puz, HybridSchedule(pu), 32) == sol).all().item())
+    # denoiser <-> cavity (Casado Noguerales et al. 2026): denoiser = cavity * q_t(z_t | c), renormalised
+    s2 = HybridSchedule(0.2); t = torch.tensor([0.2, 0.6]); zs = s2.sample_zt(torch.randint(0, 9, (2, 81)), t)
+    cav = torch.rand(2, 81, 9).softmax(-1); a_, bp_ = s2.alpha_betapi(t)
+    fac = a_[:, :, None] * F.one_hot(zs, N_STATES)[..., :9] + bp_[:, None, :].expand(-1, 81, -1).gather(-1, zs.unsqueeze(-1))
+    den_ = cav * fac; den_ = den_ / den_.sum(-1, keepdim=True)
+    back = to_cavity(den_, zs, t, s2); shown = zs != 9
+    ok("to_cavity recovers the cavity from the denoiser on cells showing a digit", torch.allclose(back[shown], cav[shown], atol=1e-5))
+    ok("to_cavity leaves masked cells unchanged", torch.equal(back[~shown], den_[~shown]))
+    ok("to_cavity is a no-op at p_u = 0", torch.equal(to_cavity(den_, zs, t, HybridSchedule(0.0)), den_))
+    for pu in (0.0, 0.2):
+        ok(f"p_u={pu}: ancestral sampler with a denoiser head recovers the solution with an oracle",
+           (sample_ancestral(oracle, puz, HybridSchedule(pu), 32, head='denoiser') == sol).all().item())
     wrong = torch.where((puz == 0) & (torch.rand(8, 81) < 0.15), sol % 9 + 1, sol)
     ok("self-correction repairs wrong digits with an oracle", (self_correct(oracle, wrong, puz != 0) == sol).all().item())
 
