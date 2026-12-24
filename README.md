@@ -66,6 +66,7 @@ sudoku/                      the library
   looped.py                  looped transformer (port of Sotaku)
   looped_diffusion.py        masked diffusion with a looped denoiser
   looped_gidd.py             GIDD with a looped denoiser
+  renoise.py                 random re-noising decoder (re-masking, for a masked model)
   checkpoint.py              load any checkpoint as a solver
 train/                       one script per model; each has train and test commands
   gidd_sudoku.py             one-pass GIDD (p_u = 0 is masked diffusion)
@@ -80,6 +81,8 @@ eval/                        measurements; all read a checkpoint and the hard te
   first_error.py             one-pass model vs the simple rules: where does it first go wrong?
   iters_to_solve.py          how many loop passes each puzzle takes
   kz_fit.py                  violations against number of decoding rounds
+  renoise_curve.py           solve rate against compute for the re-noising decoder
+  failure_histogram.py       wrong cells per failed puzzle, several models on the same puzzles
 checkpoints/                 trained weights, about 3 MB each
 legacy/                      the two-head model of Posts 3–5, kept for the record
 ```
@@ -109,6 +112,7 @@ python train/gidd_sudoku.py test            # 21 checks of the GIDD math against
 python train/looped_sudoku.py test          # checks the Sotaku port
 python train/looped_diffusion_sudoku.py test
 python train/looped_gidd_sudoku.py test
+python eval/renoise_curve.py test
 ```
 
 Score a checkpoint. It runs on a laptop CPU in a few minutes:
